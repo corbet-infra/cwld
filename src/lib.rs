@@ -3,7 +3,7 @@
 //! `cwld` acts on decisions from the conductor (`cdct`) and on the owner's
 //! requests, and it acts only through the `cdrv` host and guest traits (plus
 //! the one small port in [`ports`] for what `cdrv` does not define yet: the
-//! disk reset `cdsk` will own). It never runs `virsh`, `zfs`, `systemctl` or
+//! disk reset `czfs` will own). It never runs `virsh`, `zfs`, `systemctl` or
 //! `kubectl`, and it never reads sysfs.
 //!
 //! The pieces:

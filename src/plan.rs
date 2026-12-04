@@ -9,7 +9,7 @@
 //! Every side effect goes through a trait: the `cdrv` host traits for
 //! instances, devices, host GPU tenants and Sunshine, and the one port in
 //! [`crate::ports`] for what `cdrv` does not define yet (the disk reset that
-//! `cdsk` will own). `cwld` never runs `virsh`, `zfs`, `systemctl`, `kubectl`
+//! `czfs` will own). `cwld` never runs `virsh`, `zfs`, `systemctl`, `kubectl`
 //! or reads sysfs.
 
 use cdct::{KernelOwner, PlanStep, SwitchPlan};
