@@ -2333,3 +2333,120 @@ impl Drop for TempTree {
         let _ = std::fs::remove_dir_all(&self.root);
     }
 }
+
+#[test]
+fn a_declared_hard_stop_destroys_a_guest_hung_in_its_shutdown_and_the_card_returns() {
+    // The macOS desktop's attempt 5: the clean stop reached the guest, which then hung in its
+    // own shutdown. With the declaration the domain is destroyed at the stop timeout and the
+    // rest of the return runs: the card goes back to the host.
+    let tree = TempTree::new("hard-stop-hung");
+    let mut runtime = runtime(&tree);
+    let mac = InstanceId::from("mac-desktop");
+    runtime.register(spec("mac-desktop", InstanceClass::Desktop, GuestOs::MacOs));
+    runtime.declare_hard_stop(mac.clone());
+    assert!(runtime.has_hard_stop(&mac));
+    let host = FakeHost::new()
+        .with_state("mac-desktop", InstanceState::Running)
+        .stop_times_out();
+    let hosts = host_set(&host);
+    let plan = back_plan(&[]);
+    let mut log = event_log();
+    let report = runtime
+        .execute_plan(&plan, &hosts, &mut log, at(), &mut DiscardHandoff)
+        .expect("the journal is writable");
+
+    assert!(report.failed.is_none(), "{:?}", report.failed);
+    assert!(report.is_complete());
+    assert_eq!(host.destroys.get(), 1, "one declared destroy");
+    let calls = host.calls();
+    let stop = calls
+        .iter()
+        .position(|call| call.starts_with("stop:mac-desktop"))
+        .expect("the clean stop ran first");
+    let destroy = calls
+        .iter()
+        .position(|call| call == "destroy:mac-desktop")
+        .expect("the hard stop ran");
+    let unbind = calls
+        .iter()
+        .position(|call| call.starts_with("unbind:"))
+        .expect("the card was handed back");
+    assert!(stop < destroy && destroy < unbind, "{calls:?}");
+    assert_eq!(runtime.state(&mac), Some(&InstanceState::Stopped));
+    let hard = report
+        .events
+        .iter()
+        .find(|event| event.kind == "instance.hard_stop")
+        .expect("the hard stop is an event");
+    assert_eq!(hard.severity, cdrv::Severity::Warn);
+    assert_eq!(hard.data["reason"], "stop_timeout");
+    assert_eq!(hard.data["clean_stop_secs"], 180);
+    assert!(
+        !report
+            .events
+            .iter()
+            .any(|event| event.kind == "instance.failed"),
+        "a declared hard stop is not a failure that needs a human"
+    );
+}
+
+#[test]
+fn a_declared_hard_stop_also_ends_a_guest_that_never_answers_the_stop() {
+    // A guest that never came up far enough to run the clean stop (its ssh never answers):
+    // the stop request reaches nothing and no event comes. The clean stop's deadline still
+    // ends the wait, and the declared hard stop destroys the domain instead of failing.
+    let tree = TempTree::new("hard-stop-mute");
+    let mut runtime = runtime(&tree).with_wait_policy(WaitPolicy {
+        readiness_timeout: Duration::from_millis(50),
+        stop_timeout: Duration::from_millis(50),
+    });
+    let mute = InstanceId::from("mute");
+    runtime.declare_hard_stop(mute.clone());
+    let host = FakeHost::new()
+        .with_state("mute", InstanceState::Running)
+        .hanging();
+    let hosts = host_set(&host);
+    let plan = SwitchPlan {
+        target: KernelOwner::Host,
+        memory: None,
+        displaced: Vec::new(),
+        steps: vec![PlanStep::StopInstance {
+            instance: mute.clone(),
+            mode: StopMode::Clean,
+        }],
+    };
+    let started = std::time::Instant::now();
+    let report = runtime
+        .execute_plan(&plan, &hosts, &mut event_log(), at(), &mut DiscardHandoff)
+        .expect("the journal is writable");
+    assert!(started.elapsed() < Duration::from_secs(10));
+    assert!(report.failed.is_none(), "{:?}", report.failed);
+    assert_eq!(host.destroys.get(), 1);
+    assert_eq!(runtime.state(&mute), Some(&InstanceState::Stopped));
+}
+
+#[test]
+fn a_hard_stop_is_never_assumed_for_an_instance_that_does_not_declare_it() {
+    let tree = TempTree::new("hard-stop-undeclared");
+    let mut runtime = runtime(&tree);
+    runtime.register(spec("mac-desktop", InstanceClass::Desktop, GuestOs::MacOs));
+    runtime.declare_hard_stop(InstanceId::from("another-guest"));
+    let host = FakeHost::new()
+        .with_state("mac-desktop", InstanceState::Running)
+        .stop_times_out();
+    let hosts = host_set(&host);
+    let report = runtime
+        .execute_plan(
+            &back_plan(&[]),
+            &hosts,
+            &mut event_log(),
+            at(),
+            &mut DiscardHandoff,
+        )
+        .expect("the journal is writable");
+    assert!(matches!(
+        report.failed.expect("the stop fails").error,
+        StepError::StopTimeout { .. }
+    ));
+    assert_eq!(host.destroys.get(), 0);
+}

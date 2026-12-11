@@ -16,8 +16,11 @@ The crate provides one binary, `cwld`, and one library, `cwld`.
   so invalid class data is an error before anything runs.
 - **One lifecycle state machine per instance.** The states are `Defined`,
   `Starting`, `Running`, `Stopping`, `Stopped` and `Failed`. An illegal
-  transition is a typed error. There is no destroy path: a stop timeout ends in
-  `Failed` with an event that says a human is needed. Waits read the instance's
+  transition is a typed error. There is no destroy path of its own: a stop
+  timeout ends in `Failed` with an event that says a human is needed, unless the
+  instance's entry declares `hard_stop` (then the domain is destroyed at the
+  stop timeout, an `instance.hard_stop` event says so, and the plan goes on).
+  Waits read the instance's
   state once before subscribing, then follow the lifecycle events the driver
   pushes against a deadline on the contract's one clock.
 - **Plan executor.** A `cdct::SwitchPlan` is data. `cwld` executes it in order,
@@ -45,8 +48,10 @@ The crate provides one binary, `cwld`, and one library, `cwld`.
   operations to `clnx`.
 - The CI dispatcher's production adapters do run host tools: `systemd-run` and
   `systemctl` in `src/dispatch/units.rs`, and `curl` in `src/dispatch/http.rs`.
-- The runtime has no destroy path. A failed stop stops the plan and needs a
-  human.
+- The runtime destroys only what is declared. A failed stop stops the plan and
+  needs a human; an instance whose entry sets `hard_stop` is destroyed through
+  the contract's explicit destroy when its clean stop runs out of time, so a
+  hung guest does not keep a passed-through card.
 
 ## Build and features
 
@@ -172,6 +177,7 @@ The host file is JSON (deployment data). Unknown fields are rejected.
 | `console_socket` | path | VNC socket for a spec that asks for a console. |
 | `emulated_display` | bool | Keep an emulated display beside a passed-through card. |
 | `hard_limit_extra_mib` | u64 | Extra MiB above the RAM claim for the domain's hard limit. |
+| `device_roms` | array | Option ROM images of passed-through functions: `{ "address": "dddd:bb:ss.f", "file": "/absolute/path" }`; rendered on that function's hostdev only. |
 
 `instances[]`:
 
@@ -180,6 +186,7 @@ The host file is JSON (deployment data). Unknown fields are rejected.
 | `spec` | object | required | A `cdrv::InstanceSpec`. |
 | `clean_stop` | array of strings | none | Program and arguments that halt a guest which ignores ACPI. |
 | `bar_limits` | array | `[]` | Per-guest BAR size limits: `{ "bar": u8, "mib": u64 }`. |
+| `hard_stop` | bool | `false` | When the clean stop has not ended the guest within its class's stop timeout, destroy the domain (event `instance.hard_stop`) and go on with the plan, so the card returns. |
 
 `ladder`:
 

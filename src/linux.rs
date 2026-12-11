@@ -5,8 +5,9 @@
 //! the host file (deployment data), builds the `cdrv` host traits from `clnx`
 //! for every plan, subscribes to the conductor and runs each `granted` plan it
 //! is pushed. It decides nothing (the plan is `cdct`'s), polls nothing (the
-//! conductor pushes the grant), and destroys nothing (a failed step stops the
-//! plan and is reported).
+//! conductor pushes the grant), and destroys nothing it is not told to: a failed
+//! step stops the plan and is reported, and only an instance whose entry
+//! declares `hard_stop` is destroyed, when its clean stop runs out of time.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -143,6 +144,21 @@ pub struct RenderConfig {
     pub emulated_display: Option<bool>,
     /// Extra MiB above the RAM claim for the domain's hard limit.
     pub hard_limit_extra_mib: Option<u64>,
+    /// The option ROM files of passed-through functions, by host PCI address.
+    #[serde(default)]
+    pub device_roms: Vec<DeviceRomEntry>,
+}
+
+/// One passed-through function's option ROM: the image its hostdev presents to
+/// the guest (the card's own VBIOS, for a guest driver that reads it from the
+/// ROM BAR).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeviceRomEntry {
+    /// The function's host address, `dddd:bb:ss.f`.
+    pub address: String,
+    /// The ROM image file (absolute path; the hypervisor reads it at start).
+    pub file: PathBuf,
 }
 
 impl HostConfig {
@@ -178,6 +194,18 @@ impl HostConfig {
             o.emulated_display = v;
         }
         o.hard_limit_extra_mib = r.hard_limit_extra_mib.or(o.hard_limit_extra_mib);
+        for rom in &r.device_roms {
+            let address = parse_bdf(&rom.address)
+                .ok_or_else(|| format!("device_roms: '{}' is not a PCI address", rom.address))?;
+            if !rom.file.is_absolute() {
+                return Err(format!(
+                    "device_roms: the ROM of {} is not an absolute path: {}",
+                    rom.address,
+                    rom.file.display()
+                ));
+            }
+            o.device_roms.insert(address, rom.file.clone());
+        }
         Ok(o)
     }
 }
@@ -229,6 +257,12 @@ pub struct InstanceEntry {
     /// cannot use the full ReBAR window, such as macOS); empty: as they are.
     #[serde(default)]
     pub bar_limits: Vec<BarLimitEntry>,
+    /// When the clean stop has not ended the guest within its class's stop
+    /// timeout (hung in its own shutdown, or never up far enough to answer it),
+    /// destroy the domain and go on, so the card returns to the host. Off by
+    /// default: a stop timeout then ends the plan and a human decides.
+    #[serde(default)]
+    pub hard_stop: bool,
 }
 
 /// One BAR size limit for a guest.
@@ -521,6 +555,9 @@ pub fn follow(path: &Path) -> Result<(), String> {
         Runtime::new(&config.state_dir, classes).map_err(|error| error.to_string())?;
     for entry in &config.instances {
         runtime.register(entry.spec.clone());
+        if entry.hard_stop {
+            runtime.declare_hard_stop(entry.spec.id.clone());
+        }
     }
     for journal in runtime
         .journals()
@@ -1044,5 +1081,52 @@ mod render_config_tests {
             "unset fields keep the library default"
         );
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn device_roms_are_read_by_address_and_refused_when_not_one() {
+        let base = r#"{"host":"h","conductor":"/c","state_dir":"/s","inventory":"/i","host_driver":"amdgpu",
+               "desktop":{"unit":"u"},"render":{"device_roms":[ROMS]}}"#;
+        let config: HostConfig = serde_json::from_str(&base.replace(
+            "ROMS",
+            r#"{"address":"0000:0a:00.0","file":"/srv/firmware/card.rom"}"#,
+        ))
+        .expect("a host file");
+        let o = config.render_options().expect("options");
+        let video = cdrv::DeviceAddress {
+            domain: 0,
+            bus: 0x0a,
+            slot: 0,
+            function: 0,
+        };
+        assert_eq!(
+            o.device_roms.get(&video).map(|p| p.display().to_string()),
+            Some("/srv/firmware/card.rom".to_owned())
+        );
+        assert_eq!(o.device_roms.len(), 1);
+        for bad in [
+            r#"{"address":"0a:00.0","file":"/srv/firmware/card.rom"}"#,
+            r#"{"address":"0000:0a:00.0","file":"card.rom"}"#,
+        ] {
+            let config: HostConfig =
+                serde_json::from_str(&base.replace("ROMS", bad)).expect("a host file");
+            assert!(config.render_options().is_err(), "refused: {bad}");
+        }
+    }
+
+    #[test]
+    fn a_hard_stop_is_declared_per_instance_and_off_by_default() {
+        let spec = r#"{"id":"ID","kind":"vm","guest_os":"macos","memory":{"min_mib":1024,"max_mib":1024,"balloon":false},
+                       "cpu":{"quota_cores":1.0},"class":"desktop","devices":[],"disks":[]}"#;
+        let text = format!(
+            r#"{{"host":"h","conductor":"/c","state_dir":"/s","inventory":"/i","host_driver":"amdgpu",
+               "desktop":{{"unit":"u"}},
+               "instances":[{{"spec":{}}},{{"spec":{},"hard_stop":true}}]}}"#,
+            spec.replace("ID", "plain"),
+            spec.replace("ID", "declared")
+        );
+        let config: HostConfig = serde_json::from_str(&text).expect("a host file");
+        assert!(!config.instances[0].hard_stop);
+        assert!(config.instances[1].hard_stop);
     }
 }

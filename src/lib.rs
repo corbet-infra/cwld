@@ -11,7 +11,9 @@
 //!   validated TOML or JSON data; invalid data is an error at load;
 //! - [`lifecycle`] is the one state machine per instance, exactly the
 //!   transitions of `CONTRACTS.md` section 6; illegal transitions are typed
-//!   errors, and nothing ever destroys an instance on its own;
+//!   errors, and nothing destroys an instance on its own: only an instance
+//!   whose deployment declares a hard stop is destroyed, when its clean stop
+//!   runs out of time ([`runtime::Runtime::declare_hard_stop`]);
 //! - [`plan`] executes a [`cdct::SwitchPlan`] step by step and stops at the
 //!   first failed step with a report of what ran and what did not;
 //! - [`handoff`] records a successful guest switch's displaced tenants in

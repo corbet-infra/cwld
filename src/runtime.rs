@@ -7,7 +7,7 @@
 //! instance starts, who gets the card, whether memory is admitted) comes from
 //! `cdct` and arrives as a [`cdct::SwitchPlan`] or as a request from the owner.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::time::Duration;
 
@@ -25,6 +25,9 @@ use crate::lifecycle::{Lifecycle, TransitionError, Trigger};
 use crate::plan::{Hosts, StepError};
 use crate::store::StoreError;
 use crate::wait::{Clock, SystemClock, WaitError, WaitPolicy, wait_for};
+
+/// How long a declared hard stop waits for the driver to report the destroyed domain off.
+const HARD_STOP_WAIT: Duration = Duration::from_secs(30);
 
 /// A runtime failure that is not a failed plan step.
 #[derive(Debug, Error)]
@@ -113,6 +116,9 @@ pub struct Runtime {
     specs: BTreeMap<InstanceId, InstanceSpec>,
     lifecycles: BTreeMap<InstanceId, Lifecycle>,
     clock: Box<dyn Clock + Send>,
+    /// The instances whose deployment declares a hard stop: when their clean stop runs out of
+    /// time, the domain is destroyed and the plan goes on.
+    hard_stop: BTreeSet<InstanceId>,
 }
 
 impl Runtime {
@@ -127,7 +133,24 @@ impl Runtime {
             specs: BTreeMap::new(),
             lifecycles: BTreeMap::new(),
             clock: Box::new(SystemClock),
+            hard_stop: BTreeSet::new(),
         })
+    }
+
+    /// Declare a hard stop for an instance (deployment data, never a default): when a clean stop
+    /// has not ended the guest within its class's stop timeout (a guest hung in its own shutdown,
+    /// or one that never came up far enough to answer the stop), the domain is destroyed through
+    /// the contract's explicit destroy and the plan goes on, so the card it holds is returned
+    /// instead of staying with a dead guest. Without the declaration a stop timeout ends the plan
+    /// as before and nothing is destroyed.
+    pub fn declare_hard_stop(&mut self, instance: InstanceId) {
+        self.hard_stop.insert(instance);
+    }
+
+    /// Whether an instance declares a hard stop.
+    #[must_use]
+    pub fn has_hard_stop(&self, instance: &InstanceId) -> bool {
+        self.hard_stop.contains(instance)
     }
 
     /// Replace the clock the wait deadlines are measured on.
@@ -429,6 +452,75 @@ impl Runtime {
         }
     }
 
+    /// The declared hard stop of an instance whose clean stop ran out of time: one event that says
+    /// so, the contract's explicit destroy, then a short wait for the driver to report the domain
+    /// off. Only an instance that declares it gets here ([`Self::declare_hard_stop`]). When the
+    /// destroy fails or the domain does not go off, the stop fails as an undeclared one does.
+    fn hard_stop_instance(
+        &mut self,
+        instance: &InstanceId,
+        clean_timeout: Duration,
+        hosts: &Hosts<'_>,
+        log: &mut EventLog,
+        at: Timestamp,
+        events: &mut Vec<Event>,
+    ) -> Result<(), StepError> {
+        events.push(log.emit(
+            at,
+            "instance.hard_stop",
+            Subject::Instance(instance.clone()),
+            Severity::Warn,
+            json!({
+                "reason": "stop_timeout",
+                "clean_stop_secs": clean_timeout.as_secs(),
+                "detail": "the clean stop did not end the guest in time: it is destroyed (declared hard stop)",
+            }),
+        ));
+        let destroyed = hosts.instances.destroy(instance);
+        let off = destroyed.is_ok()
+            && wait_for(
+                hosts.instances,
+                instance,
+                "stopped",
+                |state| matches!(state, InstanceState::Stopped),
+                HARD_STOP_WAIT,
+                self.clock.as_mut(),
+            )
+            .is_ok();
+        if off {
+            let trigger = if self.state(instance) == Some(&InstanceState::Stopping) {
+                Trigger::GuestOff
+            } else {
+                Trigger::Observe(InstanceState::Stopped)
+            };
+            if let Some(event) = self
+                .lifecycle_mut(instance)
+                .advance(trigger, log, at, instance)?
+            {
+                events.push(event);
+            }
+            self.marks.clear(instance)?;
+            return Ok(());
+        }
+        if self.state(instance) == Some(&InstanceState::Stopping)
+            && let Some(event) =
+                self.lifecycle_mut(instance)
+                    .advance(Trigger::StopTimeout, log, at, instance)?
+        {
+            events.push(event);
+        }
+        if let Err(error) = destroyed {
+            return Err(StepError::Driver {
+                action: format!("hard stop {instance}"),
+                message: error.to_string(),
+            });
+        }
+        Err(StepError::StopTimeout {
+            instance: instance.clone(),
+            timeout_secs: (clean_timeout + HARD_STOP_WAIT).as_secs(),
+        })
+    }
+
     /// Stop one instance cleanly through the driver, driving its lifecycle.
     pub(crate) fn stop_instance(
         &mut self,
@@ -522,6 +614,9 @@ impl Runtime {
                 }
                 self.marks.clear(instance)?;
                 Ok(())
+            }
+            Err(WaitError::Timeout { .. }) if self.hard_stop.contains(instance) => {
+                self.hard_stop_instance(instance, timeout, hosts, log, at, events)
             }
             Err(WaitError::Timeout { .. }) => {
                 if self.state(instance) == Some(&InstanceState::Stopping) {

@@ -4,7 +4,10 @@
 //! `Defined`, `Starting`, `Running`, `Stopping`, `Stopped` and `Failed`. A
 //! transition the table does not name is a typed error, never a guess. The
 //! machine has no `destroy`: `cwld` never destroys on its own, and a stop
-//! timeout ends in `Failed` with an event that says a human is needed.
+//! timeout ends in `Failed` with an event that says a human is needed. The one
+//! exception is declared, not decided: an instance whose deployment declares a
+//! hard stop is destroyed by the runtime when its clean stop runs out of time
+//! (`instance.hard_stop`), and the machine then observes it `Stopped`.
 //!
 //! One transition goes beyond the table: `Stopped` + `Start` → `Starting`. The
 //! owner's rule is that a persistent instance (`desktop`, `dev`, `office`) that

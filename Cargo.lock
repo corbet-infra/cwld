@@ -176,7 +176,7 @@ dependencies = [
 [[package]]
 name = "cdrv"
 version = "0.1.0"
-source = "git+https://git.corbet.ch/corbet-infra/cdrv.git?branch=main#72beb7c38352b0ed845b4b90a3eda71a147a3046"
+source = "git+https://git.corbet.ch/corbet-infra/cdrv.git?branch=main#871b81418b65269bf2aa6c7f27ced3030d736432"
 dependencies = [
  "serde",
  "serde_json",
@@ -237,7 +237,7 @@ checksum = "e0921b3876b3a1df8a1c9f912e7f94342458022c2e84288015893d83c4d62a79"
 [[package]]
 name = "clnx"
 version = "0.1.0"
-source = "git+https://git.corbet.ch/corbet-infra/clnx.git?branch=main#bd1d7e08045e83a508d75816616cffa49749af41"
+source = "git+https://git.corbet.ch/corbet-infra/clnx.git?branch=main#6b8d1e4c400e63445841c9e3e788d6f3884040b6"
 dependencies = [
  "cdrv",
  "futures",
