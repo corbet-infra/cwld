@@ -1,5 +1,9 @@
 # cwld — the workload runtime
 
+<!-- ccid:security:begin (rendered by ccid render; do not edit by hand) -->
+**Security and dependencies:** watched by Renovate (with OSV vulnerability alerts); an update is merged only when its tests pass. See the [security policy](SECURITY.md).
+<!-- ccid:security:end -->
+
 `cwld` is the workload runtime of the VM/GPU system. It executes what the
 conductor (`cdct`) decided: it runs a switch plan step by step, drives one
 lifecycle state machine per instance, validates and applies class rules, runs
@@ -519,6 +523,17 @@ checks with `ccid cached --check`.
 `deny.toml` holds the dependency-licence policy: `MIT`, `Apache-2.0` and
 `Unicode-3.0` are allowed, with crate-specific exceptions for `cdct`, `cdrv`
 and `cwld`.
+
+## Releases
+
+Each release on this forge (`https://git.corbet.ch/corbet-infra/cwld/releases`) holds the runtime as two files and `SHA256SUMS`:
+
+| File | What it is |
+|---|---|
+| `cwld-v<version>-x86_64-unknown-linux-musl` | one static executable without the host drivers: the CI dispatcher (`cwld ci serve`) and everything that needs no libvirt |
+| `cwld-clnx-v<version>-x86_64-unknown-linux-gnu` | the build with the Linux host drivers (feature `clnx`: `cwld follow`, `cwld reconcile`), dynamic against glibc and `libvirt.so.0`; a packager points it at its own libvirt |
+
+They are built only when a release is dispatched (`ccid release`), and packagers fetch them by version and checksum.
 
 ## License
 

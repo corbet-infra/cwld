@@ -5,14 +5,28 @@ project = "cwld"
 [checks.rust]
 kind = "cargo"
 actions = ["fmt", "test", "clippy"]
-cache_tools = [["rustc", "-vV"], ["cargo", "--version"]]
 
 [render]
-render_schema = 2
+render_schema = 3
 
 [jobs.verify]
 scheduler = "forgejo"
 runs_on = "linux"
 checks = ["rust"]
 workflow = "ci"
-command = ["bash", ".ci/run-cached.sh"]
+command = ["ccid:run-declared-checks"]
+
+# The release is the workload runtime in two files plus SHA256SUMS, built only when a release is dispatched: cwld as one static Linux binary (x86_64, musl;
+# the CI dispatcher and everything that needs no libvirt) and cwld-clnx, the build with the Linux host drivers (feature clnx, libvirt, glibc), which a packager
+# fits to its libvirt.
+[checks.release-build]
+kind = "commands"
+commands = [["bash", ".ci/release-build.sh"]]
+# never cached: a cached check sees only its declared environment, and the release run hands over CCID_RELEASE_*
+cache = false
+
+[release]
+kind = "binary"
+version = "Cargo.toml"
+platforms = ["linux-x86_64"]
+build = ["release-build"]

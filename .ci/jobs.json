@@ -2,30 +2,46 @@
   "schema": 1,
   "generator": "ccid render v1",
   "tool_revision": "",
-  "manifest_sha256": "efa0cbe642e9766f0cfef8bf393937eb2ab2700d373958e8ea1aa8f2e078319c",
+  "manifest_sha256": "2d66f379d2e18bcec7c8c1290674bf367f43844d9c1006b99d45645f14bd1ee1",
   "jobs": {
-    "portable-paths": {
-      "job": "portable-paths",
+    "release": {
+      "job": "release",
       "scheduler": "forgejo",
       "checks": [
-        "portable-paths"
+        "release-build"
       ],
-      "workflow": "portable-paths",
+      "workflow": "release",
       "command": [
-        "ccid:run-declared-checks"
+        "ccid:release-build"
       ],
-      "runs_on": "linux"
+      "runs_on": "linux",
+      "events": [
+        "manual"
+      ]
+    },
+    "release-promote": {
+      "job": "release-promote",
+      "scheduler": "forgejo",
+      "checks": [],
+      "workflow": "release",
+      "command": [
+        "ccid:release-promote"
+      ],
+      "runs_on": "linux",
+      "events": [
+        "manual"
+      ]
     },
     "verify": {
       "job": "verify",
       "scheduler": "forgejo",
       "checks": [
-        "rust"
+        "rust",
+        "portable-paths"
       ],
       "workflow": "ci",
       "command": [
-        "bash",
-        ".ci/run-cached.sh"
+        "ccid:run-declared-checks"
       ],
       "runs_on": "linux",
       "archive_inputs": true
