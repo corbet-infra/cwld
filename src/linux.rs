@@ -1058,7 +1058,36 @@ pub fn reconcile_instances(path: &Path, dry_run: bool, print: bool) -> Result<()
 
 #[cfg(test)]
 mod render_config_tests {
-    use super::HostConfig;
+    use super::{HostConfig, Inventory};
+
+    #[test]
+    fn a_rented_device_in_the_inventory_is_handed_over_with_the_card() {
+        let dir = std::env::temp_dir().join(format!("cwld-inventory-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a temp dir");
+        let file = dir.join("gpu-inventory.json");
+        std::fs::write(
+            &file,
+            r#"{"schema":1,"name":"gpu","functions":[
+                {"address":"0000:0a:00.0","role":"video"},{"address":"0000:0a:00.1","role":"audio"},
+                {"address":"0000:0a:00.2","role":"usb"},{"address":"0000:0a:00.3","role":"serial"},
+                {"address":"0000:0c:00.3","role":"usb","rented":true}]}"#,
+        )
+        .expect("an inventory");
+        let (name, functions) = Inventory::load(&file).expect("the inventory loads");
+        assert_eq!(name, "gpu");
+        assert_eq!(
+            functions.len(),
+            5,
+            "the rented controller is one of the handed-over set"
+        );
+        assert!(functions.contains(&cdrv::DeviceAddress {
+            domain: 0,
+            bus: 0x0c,
+            slot: 0,
+            function: 3
+        }));
+        std::fs::remove_dir_all(&dir).ok();
+    }
 
     #[test]
     fn the_render_section_overrides_the_defaults_and_the_osk_comes_from_a_file() {

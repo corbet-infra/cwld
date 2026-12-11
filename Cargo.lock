@@ -237,7 +237,7 @@ checksum = "e0921b3876b3a1df8a1c9f912e7f94342458022c2e84288015893d83c4d62a79"
 [[package]]
 name = "clnx"
 version = "0.1.0"
-source = "git+https://git.corbet.ch/corbet-infra/clnx.git?branch=main#6b8d1e4c400e63445841c9e3e788d6f3884040b6"
+source = "git+https://git.corbet.ch/corbet-infra/clnx.git?branch=main#6f69eab354d478ae0ace0f1e94de3e214492db59"
 dependencies = [
  "cdrv",
  "futures",
